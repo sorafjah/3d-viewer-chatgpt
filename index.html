@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>簡易3Dビューワー</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #202840;
+    }
+
+    #app {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+
+    #toolbar {
+      flex: 0 0 auto;
+      padding: 8px;
+      background: #f0f0f0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      font-size: 14px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+      z-index: 10;
+    }
+
+    #toolbar label {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+
+    #toolbar select,
+    #toolbar input[type="color"],
+    #toolbar input[type="range"],
+    #toolbar button {
+      font-size: 12px;
+    }
+
+    #toolbar input[type="range"] {
+      width: 120px;
+    }
+
+    #viewer {
+      flex: 1 1 auto;
+      position: relative;
+      background: #202840;
+    }
+
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background: #202840;
+    }
+
+    .label-overlay {
+      position: absolute;
+      color: #ffffff;
+      font-size: 12px;
+      background: rgba(0, 0, 0, 0.4);
+      padding: 2px 6px;
+      border-radius: 3px;
+      pointer-events: none;
+    }
+
+    #label-front { top: 4px; left: 4px; }
+    #label-top   { top: 4px; right: 4px; }
+    #label-side  { bottom: 4px; left: 4px; }
+    #label-free  { bottom: 4px; right: 4px; }
+
+    @media (max-width: 600px) {
+      #toolbar {
+        font-size: 12px;
+      }
+      #toolbar input[type="range"] {
+        width: 90px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="toolbar">
+      <label>
+        プリミティブ:
+        <select id="primitiveSelect">
+          <option value="box">立方体 (Box)</option>
+          <option value="sphere">球 (Sphere)</option>
+          <option value="cylinder">円柱 (Cylinder)</option>
+          <option value="cone">円錐 (Cone)</option>
+          <option value="torus">ドーナツ (Torus)</option>
+        </select>
+      </label>
+
+      <label>
+        オブジェクト色:
+        <input type="color" id="objectColor" value="#ffcc00" />
+      </label>
+
+      <label>
+        背景色:
+        <input type="color" id="bgColor" value="#202840" />
+      </label>
+
+      <label>
+        スケール:
+        <input type="range" id="scaleRange" min="0.2" max="3" step="0.1" value="1" />
+      </label>
+
+      <label>
+        回転Y(°):
+        <input type="range" id="rotYRange" min="-180" max="180" step="1" value="0" />
+      </label>
+
+      <button id="resetButton">リセット</button>
+    </div>
+
+    <div id="viewer">
+      <canvas id="canvas"></canvas>
+      <div id="label-front" class="label-overlay">Front (正面)</div>
+      <div id="label-top"   class="label-overlay">Top (上面)</div>
+      <div id="label-side"  class="label-overlay">Side (側面)</div>
+      <div id="label-free"  class="label-overlay">Free (自由視点)</div>
+    </div>
+  </div>
+
+  <!-- アプリ本体スクリプト：ES Modules 版 Three.js + OrbitControls を使用 -->
+  <script type="module">
+    // Three.js 本体と OrbitControls を ES Modules として読み込む
+    import * as THREE from 'https://unpkg.com/three@0.161.0/build/three.module.js?module';
+    import { OrbitControls } from 'https://unpkg.com/three@0.161.0/examples/jsm/controls/OrbitControls.js?module';
+
+    // DOM 要素
+    const canvas = document.getElementById('canvas');
+    const primitiveSelect = document.getElementById('primitiveSelect');
+    const objectColorInput = document.getElementById('objectColor');
+    const bgColorInput = document.getElementById('bgColor');
+    const scaleRange = document.getElementById('scaleRange');
+    const rotYRange = document.getElementById('rotYRange');
+    const resetButton = document.getElementById('resetButton');
+
+    // Three.js 基本要素
+    let renderer, scene;
+    const cameras = {};
+    let controls;
+
+    // 現在のメインオブジェクト（常に1個だけ扱う簡易仕様）
+    let currentMesh = null;
+
+    // デフォルト色
+    const defaultObjectColor = new THREE.Color('#ffcc00');
+    const defaultBgColor = new THREE.Color('#202840');
+
+    // リセット用のカメラ初期値
+    const initialCameraInfo = {
+      front: { position: new THREE.Vector3(), target: new THREE.Vector3(0, 0, 0) },
+      top:   { position: new THREE.Vector3(), target: new THREE.Vector3(0, 0, 0) },
+      side:  { position: new THREE.Vector3(), target: new THREE.Vector3(0, 0, 0) },
+      free:  { position: new THREE.Vector3(), target: new THREE.Vector3(0, 0, 0) }
+    };
+
+    // 初期化＆ループ開始
+    init();
+    animate();
+
+    function init() {
+      // レンダラー
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+      });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.autoClear = false; // 自前で clear する
+      renderer.setScissorTest(true); // 4分割描画に必要
+
+      // シーン
+      scene = new THREE.Scene();
+      scene.background = defaultBgColor.clone();
+
+      // ライト（軽めの設定）
+      const ambient = new THREE.AmbientLight(0xffffff, 0.6);
+      scene.add(ambient);
+      const directional = new THREE.DirectionalLight(0xffffff, 0.8);
+      directional.position.set(5, 10, 7);
+      scene.add(directional);
+
+      // グリッド + 軸（視認性のため）
+      const grid = new THREE.GridHelper(10, 10, 0x444444, 0x222222);
+      scene.add(grid);
+      const axes = new THREE.AxesHelper(3);
+      scene.add(axes);
+
+      // カメラを4つ作成
+      initCameras();
+
+      // 自由視点カメラ用 OrbitControls
+      controls = new OrbitControls(cameras.free, canvas);
+      controls.enableDamping = true;
+      controls.target.set(0, 0, 0);
+
+      // 初期オブジェクト（Box）を配置
+      createPrimitive('box');
+
+      // UI イベント設定
+      setupUI();
+
+      // 初回リサイズ
+      window.addEventListener('resize', onWindowResize);
+      onWindowResize();
+    }
+
+    function initCameras() {
+      const viewerRect = canvas.getBoundingClientRect();
+      const aspect = viewerRect.width / Math.max(viewerRect.height, 1);
+      const size = 5; // オルソカメラ範囲
+
+      // 正面図カメラ（Front）
+      const frontCam = new THREE.OrthographicCamera(
+        -size * aspect,
+        size * aspect,
+        size,
+        -size,
+        0.1,
+        100
+      );
+      frontCam.position.set(0, 0, 10);
+      frontCam.lookAt(0, 0, 0);
+      frontCam.updateProjectionMatrix();
+
+      // 上面図カメラ（Top）
+      const topCam = new THREE.OrthographicCamera(
+        -size * aspect,
+        size * aspect,
+        size,
+        -size,
+        0.1,
+        100
+      );
+      topCam.position.set(0, 10, 0);
+      // 上から見下ろすときに、画面上方向を +Z にそろえるため up ベクトルを調整
+      topCam.up.set(0, 0, -1);
+      topCam.lookAt(0, 0, 0);
+      topCam.updateProjectionMatrix();
+
+      // 側面図カメラ（Side）
+      const sideCam = new THREE.OrthographicCamera(
+        -size * aspect,
+        size * aspect,
+        size,
+        -size,
+        0.1,
+        100
+      );
+      sideCam.position.set(10, 0, 0);
+      sideCam.lookAt(0, 0, 0);
+      sideCam.updateProjectionMatrix();
+
+      // 自由視点カメラ（Free）
+      const freeCam = new THREE.PerspectiveCamera(45, aspect, 0.1, 100);
+      freeCam.position.set(6, 4, 6);
+      freeCam.lookAt(0, 0, 0);
+
+      cameras.front = frontCam;
+      cameras.top = topCam;
+      cameras.side = sideCam;
+      cameras.free = freeCam;
+
+      // リセット用に初期位置を保存
+      initialCameraInfo.front.position.copy(frontCam.position);
+      initialCameraInfo.front.target.set(0, 0, 0);
+
+      initialCameraInfo.top.position.copy(topCam.position);
+      initialCameraInfo.top.target.set(0, 0, 0);
+
+      initialCameraInfo.side.position.copy(sideCam.position);
+      initialCameraInfo.side.target.set(0, 0, 0);
+
+      initialCameraInfo.free.position.copy(freeCam.position);
+      initialCameraInfo.free.target.set(0, 0, 0);
+    }
+
+    // プリミティブオブジェクトを作成し直す（常に1個だけ）
+    function createPrimitive(type) {
+      // 既存オブジェクトを削除
+      if (currentMesh) {
+        scene.remove(currentMesh);
+        if (currentMesh.geometry) currentMesh.geometry.dispose();
+        if (currentMesh.material) currentMesh.material.dispose();
+        currentMesh = null;
+      }
+
+      let geometry;
+      switch (type) {
+        case 'sphere':
+          geometry = new THREE.SphereGeometry(1, 32, 16);
+          break;
+        case 'cylinder':
+          geometry = new THREE.CylinderGeometry(1, 1, 2, 24);
+          break;
+        case 'cone':
+          geometry = new THREE.ConeGeometry(1, 2, 24);
+          break;
+        case 'torus':
+          geometry = new THREE.TorusGeometry(1, 0.3, 16, 32);
+          break;
+        case 'box':
+        default:
+          geometry = new THREE.BoxGeometry(2, 2, 2);
+          break;
+      }
+
+      const material = new THREE.MeshLambertMaterial({ color: defaultObjectColor.clone() });
+      currentMesh = new THREE.Mesh(geometry, material);
+
+      // 初期スケール・回転
+      currentMesh.scale.set(1, 1, 1);
+      currentMesh.rotation.set(0, 0, 0);
+
+      scene.add(currentMesh);
+    }
+
+    function setupUI() {
+      // プリミティブ選択
+      primitiveSelect.addEventListener('change', () => {
+        const type = primitiveSelect.value;
+        createPrimitive(type);
+
+        // 現在のスライダー値を適用（スケールと回転）
+        applyTransformFromUI();
+
+        // オブジェクト色も UI の値に合わせる
+        if (currentMesh) {
+          currentMesh.material.color.set(objectColorInput.value || '#ffcc00');
+        }
+      });
+
+      // オブジェクト色変更
+      objectColorInput.addEventListener('input', () => {
+        if (!currentMesh) return;
+        currentMesh.material.color.set(objectColorInput.value || '#ffcc00');
+      });
+
+      // 背景色変更
+      bgColorInput.addEventListener('input', () => {
+        const color = bgColorInput.value || '#202840';
+        scene.background = new THREE.Color(color);
+      });
+
+      // スケール変更（等方スケール）
+      scaleRange.addEventListener('input', () => {
+        applyTransformFromUI();
+      });
+
+      // 回転Y変更
+      rotYRange.addEventListener('input', () => {
+        applyTransformFromUI();
+      });
+
+      // リセットボタン
+      resetButton.addEventListener('click', () => {
+        resetAll();
+      });
+    }
+
+    // スライダーからオブジェクトの拡大縮小・回転を反映
+    function applyTransformFromUI() {
+      if (!currentMesh) return;
+
+      const s = parseFloat(scaleRange.value || '1');
+      currentMesh.scale.set(s, s, s);
+
+      const degY = parseFloat(rotYRange.value || '0');
+      const radY = THREE.MathUtils.degToRad(degY);
+      currentMesh.rotation.y = radY;
+    }
+
+    // 全体を初期状態にリセット
+    function resetAll() {
+      // UI をデフォルト値に戻す
+      primitiveSelect.value = 'box';
+      objectColorInput.value = '#ffcc00';
+      bgColorInput.value = '#202840';
+      scaleRange.value = '1';
+      rotYRange.value = '0';
+
+      // シーン背景色
+      scene.background = defaultBgColor.clone();
+
+      // オブジェクトを作り直し
+      createPrimitive('box');
+
+      // オブジェクト色・トランスフォームを UI から反映
+      if (currentMesh) {
+        currentMesh.material.color.set(objectColorInput.value || '#ffcc00');
+      }
+      applyTransformFromUI();
+
+      // カメラ位置を初期状態に戻す
+      cameras.front.position.copy(initialCameraInfo.front.position);
+      cameras.front.lookAt(initialCameraInfo.front.target);
+      cameras.front.updateProjectionMatrix();
+
+      cameras.top.position.copy(initialCameraInfo.top.position);
+      cameras.top.lookAt(initialCameraInfo.top.target);
+      cameras.top.updateProjectionMatrix();
+
+      cameras.side.position.copy(initialCameraInfo.side.position);
+      cameras.side.lookAt(initialCameraInfo.side.target);
+      cameras.side.updateProjectionMatrix();
+
+      cameras.free.position.copy(initialCameraInfo.free.position);
+      cameras.free.lookAt(initialCameraInfo.free.target);
+      cameras.free.updateProjectionMatrix();
+
+      // OrbitControls も初期状態に
+      controls.target.copy(initialCameraInfo.free.target);
+      controls.update();
+    }
+
+    function onWindowResize() {
+      const viewer = document.getElementById('viewer');
+      const rect = viewer.getBoundingClientRect();
+      const width = rect.width;
+      const height = rect.height;
+
+      if (!width || !height) return;
+
+      renderer.setSize(width, height, false);
+
+      const aspect = width / height;
+      const size = 5;
+
+      // オルソカメラ 3つの投影範囲を更新
+      ['front', 'top', 'side'].forEach((key) => {
+        const cam = cameras[key];
+        if (!cam) return;
+        cam.left = -size * aspect;
+        cam.right = size * aspect;
+        cam.top = size;
+        cam.bottom = -size;
+        cam.updateProjectionMatrix();
+      });
+
+      // 自由視点カメラのアスペクト更新
+      if (cameras.free) {
+        cameras.free.aspect = aspect;
+        cameras.free.updateProjectionMatrix();
+      }
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      // OrbitControls の慣性などを更新
+      if (controls) controls.update();
+
+      renderViews();
+    }
+
+    function renderViews() {
+      const viewer = document.getElementById('viewer');
+      const rect = viewer.getBoundingClientRect();
+      const width = rect.width;
+      const height = rect.height;
+
+      if (!width || !height) return;
+
+      renderer.setSize(width, height, false);
+
+      const halfW = Math.floor(width / 2);
+      const halfH = Math.floor(height / 2);
+
+      renderer.setScissorTest(true);
+      renderer.clear();
+
+      // WebGL の座標系では、ビューポートの原点は左下
+      // 4分割: 左上(front), 右上(top), 左下(side), 右下(free)
+
+      // 正面図 (左上)
+      renderViewport(0, halfH, halfW, halfH, cameras.front);
+
+      // 上面図 (右上)
+      renderViewport(halfW, halfH, halfW, halfH, cameras.top);
+
+      // 側面図 (左下)
+      renderViewport(0, 0, halfW, halfH, cameras.side);
+
+      // 自由視点 (右下)
+      renderViewport(halfW, 0, halfW, halfH, cameras.free);
+    }
+
+    function renderViewport(x, y, width, height, camera) {
+      if (!camera) return;
+      renderer.setViewport(x, y, width, height);
+      renderer.setScissor(x, y, width, height);
+      renderer.render(scene, camera);
+    }
+
+    // --- メモ: 複数オブジェクト対応について ---
+    // 現在は currentMesh 1つだけを扱う簡易仕様です。
+    // 今後拡張する場合は、配列で Mesh を管理して
+    // createPrimitive() で新しい Mesh を追加する "追加ボタン" を実装し、
+    // renderViews() 内はそのまま共通シーンを描画すれば複数オブジェクトも同時表示できます。
+  </script>
+</body>
+</html>
