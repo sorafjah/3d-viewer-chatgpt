@@ -3,515 +3,442 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>簡易3Dビューワー</title>
+  <title>シンプルなブロック崩し</title>
   <style>
-    html, body {
+    :root {
+      color-scheme: light dark;
+      --bg: radial-gradient(circle at 20% 20%, #1d2b64, #1b284a 45%, #0d1328 90%);
+      --panel-bg: rgba(255, 255, 255, 0.08);
+      --accent: #4fd1c5;
+      --accent-2: #f6ad55;
+      --text: #f8fafc;
+      --muted: #cbd5e1;
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
       margin: 0;
-      padding: 0;
-      height: 100%;
-      overflow: hidden;
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: #202840;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
     }
 
-    #app {
-      display: flex;
-      flex-direction: column;
-      height: 100%;
+    .frame {
+      width: min(1100px, 100%);
+      border-radius: 20px;
+      background: linear-gradient(145deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02));
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
+      padding: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(6px);
     }
 
-    #toolbar {
-      flex: 0 0 auto;
-      padding: 8px;
-      background: #f0f0f0;
+    header {
       display: flex;
+      justify-content: space-between;
+      align-items: center;
       flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    h1 {
+      font-size: clamp(20px, 2vw + 10px, 28px);
+      margin: 0;
+      letter-spacing: 0.02em;
+    }
+
+    .controls {
+      display: flex;
       gap: 8px;
+      flex-wrap: wrap;
       align-items: center;
-      font-size: 14px;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
-      z-index: 10;
     }
 
-    #toolbar label {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      white-space: nowrap;
+    button {
+      border: none;
+      color: #0b132b;
+      background: var(--accent);
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.2s ease;
+      box-shadow: 0 12px 30px rgba(79, 209, 197, 0.3);
     }
 
-    #toolbar select,
-    #toolbar input[type="color"],
-    #toolbar input[type="range"],
-    #toolbar button {
-      font-size: 12px;
+    button.secondary {
+      background: var(--accent-2);
+      box-shadow: 0 12px 30px rgba(246, 173, 85, 0.35);
     }
 
-    #toolbar input[type="range"] {
-      width: 120px;
+    button:hover { transform: translateY(-2px); }
+    button:active { transform: translateY(0); }
+
+    .hud {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 10px;
     }
 
-    #viewer {
-      flex: 1 1 auto;
-      position: relative;
-      background: #202840;
+    .hud-card {
+      padding: 10px 12px;
+      background: var(--panel-bg);
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      text-align: center;
+      color: var(--muted);
+      font-weight: 600;
+      letter-spacing: 0.01em;
     }
 
     canvas {
       width: 100%;
-      height: 100%;
-      display: block;
-      background: #202840;
+      border-radius: 12px;
+      background: radial-gradient(circle at 20% 20%, #0f172a, #0b1224 50%, #080c1d 90%);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.4);
     }
 
-    .label-overlay {
+    .overlay-message {
       position: absolute;
-      color: #ffffff;
-      font-size: 12px;
-      background: rgba(0, 0, 0, 0.4);
-      padding: 2px 6px;
-      border-radius: 3px;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(160deg, rgba(0,0,0,0.55), rgba(0,0,0,0.35));
+      color: #fff;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      font-size: clamp(22px, 3vw + 10px, 32px);
+      text-align: center;
       pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.3s ease;
     }
 
-    #label-front { top: 4px; left: 4px; }
-    #label-top   { top: 4px; right: 4px; }
-    #label-side  { bottom: 4px; left: 4px; }
-    #label-free  { bottom: 4px; right: 4px; }
+    .overlay-message.visible { opacity: 1; }
 
-    @media (max-width: 600px) {
-      #toolbar {
-        font-size: 12px;
-      }
-      #toolbar input[type="range"] {
-        width: 90px;
-      }
+    .canvas-wrap { position: relative; }
+
+    @media (max-width: 640px) {
+      .hud { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
   </style>
 </head>
 <body>
-  <div id="app">
-    <div id="toolbar">
-      <label>
-        プリミティブ:
-        <select id="primitiveSelect">
-          <option value="box">立方体 (Box)</option>
-          <option value="sphere">球 (Sphere)</option>
-          <option value="cylinder">円柱 (Cylinder)</option>
-          <option value="cone">円錐 (Cone)</option>
-          <option value="torus">ドーナツ (Torus)</option>
-        </select>
-      </label>
+  <div class="frame">
+    <header>
+      <h1>ブロック崩し</h1>
+      <div class="controls">
+        <button id="startBtn">スタート</button>
+        <button id="pauseBtn" class="secondary">一時停止</button>
+        <button id="resetBtn">リセット</button>
+      </div>
+    </header>
 
-      <label>
-        オブジェクト色:
-        <input type="color" id="objectColor" value="#ffcc00" />
-      </label>
-
-      <label>
-        背景色:
-        <input type="color" id="bgColor" value="#202840" />
-      </label>
-
-      <label>
-        スケール:
-        <input type="range" id="scaleRange" min="0.2" max="3" step="0.1" value="1" />
-      </label>
-
-      <label>
-        回転Y(°):
-        <input type="range" id="rotYRange" min="-180" max="180" step="1" value="0" />
-      </label>
-
-      <button id="resetButton">リセット</button>
+    <div class="hud">
+      <div class="hud-card">スコア: <span id="score">0</span></div>
+      <div class="hud-card">ライフ: <span id="lives">3</span></div>
+      <div class="hud-card">レベル: <span id="level">1</span></div>
     </div>
 
-    <div id="viewer">
-      <canvas id="canvas"></canvas>
-      <div id="label-front" class="label-overlay">Front (正面)</div>
-      <div id="label-top"   class="label-overlay">Top (上面)</div>
-      <div id="label-side"  class="label-overlay">Side (側面)</div>
-      <div id="label-free"  class="label-overlay">Free (自由視点)</div>
+    <div class="hud" style="grid-template-columns: 1fr; margin-bottom: 14px;">
+      <div class="hud-card" style="text-align: left; line-height: 1.6;">
+        ・左右キー / マウスでパドルを操作<br />
+        ・全てのブロックを壊すと次のレベルへ（少し速くなります）<br />
+        ・ボールが下に落ちるとライフを1消費、0でゲームオーバー
+      </div>
+    </div>
+
+    <div class="canvas-wrap">
+      <canvas id="game" width="1024" height="640" aria-label="ブロック崩しのプレイエリア"></canvas>
+      <div id="message" class="overlay-message"></div>
     </div>
   </div>
 
-  <!-- アプリ本体スクリプト：ES Modules 版 Three.js + OrbitControls を使用 -->
-  <script type="module">
-    // Three.js 本体と OrbitControls を ES Modules として読み込む
-    import * as THREE from 'https://unpkg.com/three@0.161.0/build/three.module.js?module';
-    import { OrbitControls } from 'https://unpkg.com/three@0.161.0/examples/jsm/controls/OrbitControls.js?module';
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const livesEl = document.getElementById('lives');
+    const levelEl = document.getElementById('level');
+    const messageEl = document.getElementById('message');
 
-    // DOM 要素
-    const canvas = document.getElementById('canvas');
-    const primitiveSelect = document.getElementById('primitiveSelect');
-    const objectColorInput = document.getElementById('objectColor');
-    const bgColorInput = document.getElementById('bgColor');
-    const scaleRange = document.getElementById('scaleRange');
-    const rotYRange = document.getElementById('rotYRange');
-    const resetButton = document.getElementById('resetButton');
+    const startBtn = document.getElementById('startBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const resetBtn = document.getElementById('resetBtn');
 
-    // Three.js 基本要素
-    let renderer, scene;
-    const cameras = {};
-    let controls;
-
-    // 現在のメインオブジェクト（常に1個だけ扱う簡易仕様）
-    let currentMesh = null;
-
-    // デフォルト色
-    const defaultObjectColor = new THREE.Color('#ffcc00');
-    const defaultBgColor = new THREE.Color('#202840');
-
-    // リセット用のカメラ初期値
-    const initialCameraInfo = {
-      front: { position: new THREE.Vector3(), target: new THREE.Vector3(0, 0, 0) },
-      top:   { position: new THREE.Vector3(), target: new THREE.Vector3(0, 0, 0) },
-      side:  { position: new THREE.Vector3(), target: new THREE.Vector3(0, 0, 0) },
-      free:  { position: new THREE.Vector3(), target: new THREE.Vector3(0, 0, 0) }
+    const state = {
+      running: false,
+      paused: false,
+      score: 0,
+      lives: 3,
+      level: 1,
+      bricks: [],
+      paddle: { x: 0, y: 0, width: 180, height: 16, speed: 620 },
+      ball: { x: 0, y: 0, radius: 10, speed: 360, vx: 200, vy: -240 }
     };
 
-    // 初期化＆ループ開始
-    init();
-    animate();
+    const brickSettings = { rows: 5, cols: 10, gap: 8, height: 24 };
+    let lastTime = 0;
+    let keyDir = 0;
 
-    function init() {
-      // レンダラー
-      renderer = new THREE.WebGLRenderer({
-        canvas,
-        antialias: true,
-      });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      renderer.autoClear = false; // 自前で clear する
-      renderer.setScissorTest(true); // 4分割描画に必要
-
-      // シーン
-      scene = new THREE.Scene();
-      scene.background = defaultBgColor.clone();
-
-      // ライト（軽めの設定）
-      const ambient = new THREE.AmbientLight(0xffffff, 0.6);
-      scene.add(ambient);
-      const directional = new THREE.DirectionalLight(0xffffff, 0.8);
-      directional.position.set(5, 10, 7);
-      scene.add(directional);
-
-      // グリッド + 軸（視認性のため）
-      const grid = new THREE.GridHelper(10, 10, 0x444444, 0x222222);
-      scene.add(grid);
-      const axes = new THREE.AxesHelper(3);
-      scene.add(axes);
-
-      // カメラを4つ作成
-      initCameras();
-
-      // 自由視点カメラ用 OrbitControls
-      controls = new OrbitControls(cameras.free, canvas);
-      controls.enableDamping = true;
-      controls.target.set(0, 0, 0);
-
-      // 初期オブジェクト（Box）を配置
-      createPrimitive('box');
-
-      // UI イベント設定
-      setupUI();
-
-      // 初回リサイズ
-      window.addEventListener('resize', onWindowResize);
-      onWindowResize();
+    function resizeCanvas() {
+      const maxWidth = Math.min(window.innerWidth - 40, 1050);
+      const width = Math.max(640, maxWidth);
+      const height = Math.min(Math.max(width * 0.6, 420), 720);
+      canvas.width = width;
+      canvas.height = height;
+      placePaddle();
+      if (!state.running) { draw(); }
     }
 
-    function initCameras() {
-      const viewerRect = canvas.getBoundingClientRect();
-      const aspect = viewerRect.width / Math.max(viewerRect.height, 1);
-      const size = 5; // オルソカメラ範囲
-
-      // 正面図カメラ（Front）
-      const frontCam = new THREE.OrthographicCamera(
-        -size * aspect,
-        size * aspect,
-        size,
-        -size,
-        0.1,
-        100
-      );
-      frontCam.position.set(0, 0, 10);
-      frontCam.lookAt(0, 0, 0);
-      frontCam.updateProjectionMatrix();
-
-      // 上面図カメラ（Top）
-      const topCam = new THREE.OrthographicCamera(
-        -size * aspect,
-        size * aspect,
-        size,
-        -size,
-        0.1,
-        100
-      );
-      topCam.position.set(0, 10, 0);
-      // 上から見下ろすときに、画面上方向を +Z にそろえるため up ベクトルを調整
-      topCam.up.set(0, 0, -1);
-      topCam.lookAt(0, 0, 0);
-      topCam.updateProjectionMatrix();
-
-      // 側面図カメラ（Side）
-      const sideCam = new THREE.OrthographicCamera(
-        -size * aspect,
-        size * aspect,
-        size,
-        -size,
-        0.1,
-        100
-      );
-      sideCam.position.set(10, 0, 0);
-      sideCam.lookAt(0, 0, 0);
-      sideCam.updateProjectionMatrix();
-
-      // 自由視点カメラ（Free）
-      const freeCam = new THREE.PerspectiveCamera(45, aspect, 0.1, 100);
-      freeCam.position.set(6, 4, 6);
-      freeCam.lookAt(0, 0, 0);
-
-      cameras.front = frontCam;
-      cameras.top = topCam;
-      cameras.side = sideCam;
-      cameras.free = freeCam;
-
-      // リセット用に初期位置を保存
-      initialCameraInfo.front.position.copy(frontCam.position);
-      initialCameraInfo.front.target.set(0, 0, 0);
-
-      initialCameraInfo.top.position.copy(topCam.position);
-      initialCameraInfo.top.target.set(0, 0, 0);
-
-      initialCameraInfo.side.position.copy(sideCam.position);
-      initialCameraInfo.side.target.set(0, 0, 0);
-
-      initialCameraInfo.free.position.copy(freeCam.position);
-      initialCameraInfo.free.target.set(0, 0, 0);
+    function placePaddle() {
+      state.paddle.y = canvas.height - 60;
+      state.paddle.x = (canvas.width - state.paddle.width) / 2;
+      resetBallPosition();
     }
 
-    // プリミティブオブジェクトを作成し直す（常に1個だけ）
-    function createPrimitive(type) {
-      // 既存オブジェクトを削除
-      if (currentMesh) {
-        scene.remove(currentMesh);
-        if (currentMesh.geometry) currentMesh.geometry.dispose();
-        if (currentMesh.material) currentMesh.material.dispose();
-        currentMesh = null;
-      }
-
-      let geometry;
-      switch (type) {
-        case 'sphere':
-          geometry = new THREE.SphereGeometry(1, 32, 16);
-          break;
-        case 'cylinder':
-          geometry = new THREE.CylinderGeometry(1, 1, 2, 24);
-          break;
-        case 'cone':
-          geometry = new THREE.ConeGeometry(1, 2, 24);
-          break;
-        case 'torus':
-          geometry = new THREE.TorusGeometry(1, 0.3, 16, 32);
-          break;
-        case 'box':
-        default:
-          geometry = new THREE.BoxGeometry(2, 2, 2);
-          break;
-      }
-
-      const material = new THREE.MeshLambertMaterial({ color: defaultObjectColor.clone() });
-      currentMesh = new THREE.Mesh(geometry, material);
-
-      // 初期スケール・回転
-      currentMesh.scale.set(1, 1, 1);
-      currentMesh.rotation.set(0, 0, 0);
-
-      scene.add(currentMesh);
+    function resetBallPosition() {
+      state.ball.x = canvas.width / 2;
+      state.ball.y = state.paddle.y - state.ball.radius - 4;
+      const angle = -Math.PI / 3 + Math.random() * (Math.PI / 6);
+      const speed = state.ball.speed + (state.level - 1) * 20;
+      state.ball.vx = Math.cos(angle) * speed;
+      state.ball.vy = Math.sin(angle) * speed;
     }
 
-    function setupUI() {
-      // プリミティブ選択
-      primitiveSelect.addEventListener('change', () => {
-        const type = primitiveSelect.value;
-        createPrimitive(type);
-
-        // 現在のスライダー値を適用（スケールと回転）
-        applyTransformFromUI();
-
-        // オブジェクト色も UI の値に合わせる
-        if (currentMesh) {
-          currentMesh.material.color.set(objectColorInput.value || '#ffcc00');
+    function createBricks() {
+      state.bricks = [];
+      const totalGapX = (brickSettings.cols + 1) * brickSettings.gap;
+      const width = (canvas.width - totalGapX) / brickSettings.cols;
+      const offsetTop = 60;
+      const offsetX = brickSettings.gap;
+      for (let r = 0; r < brickSettings.rows; r++) {
+        for (let c = 0; c < brickSettings.cols; c++) {
+          const x = offsetX + c * (width + brickSettings.gap);
+          const y = offsetTop + r * (brickSettings.height + brickSettings.gap);
+          state.bricks.push({ x, y, width, height: brickSettings.height, active: true });
         }
-      });
-
-      // オブジェクト色変更
-      objectColorInput.addEventListener('input', () => {
-        if (!currentMesh) return;
-        currentMesh.material.color.set(objectColorInput.value || '#ffcc00');
-      });
-
-      // 背景色変更
-      bgColorInput.addEventListener('input', () => {
-        const color = bgColorInput.value || '#202840';
-        scene.background = new THREE.Color(color);
-      });
-
-      // スケール変更（等方スケール）
-      scaleRange.addEventListener('input', () => {
-        applyTransformFromUI();
-      });
-
-      // 回転Y変更
-      rotYRange.addEventListener('input', () => {
-        applyTransformFromUI();
-      });
-
-      // リセットボタン
-      resetButton.addEventListener('click', () => {
-        resetAll();
-      });
-    }
-
-    // スライダーからオブジェクトの拡大縮小・回転を反映
-    function applyTransformFromUI() {
-      if (!currentMesh) return;
-
-      const s = parseFloat(scaleRange.value || '1');
-      currentMesh.scale.set(s, s, s);
-
-      const degY = parseFloat(rotYRange.value || '0');
-      const radY = THREE.MathUtils.degToRad(degY);
-      currentMesh.rotation.y = radY;
-    }
-
-    // 全体を初期状態にリセット
-    function resetAll() {
-      // UI をデフォルト値に戻す
-      primitiveSelect.value = 'box';
-      objectColorInput.value = '#ffcc00';
-      bgColorInput.value = '#202840';
-      scaleRange.value = '1';
-      rotYRange.value = '0';
-
-      // シーン背景色
-      scene.background = defaultBgColor.clone();
-
-      // オブジェクトを作り直し
-      createPrimitive('box');
-
-      // オブジェクト色・トランスフォームを UI から反映
-      if (currentMesh) {
-        currentMesh.material.color.set(objectColorInput.value || '#ffcc00');
-      }
-      applyTransformFromUI();
-
-      // カメラ位置を初期状態に戻す
-      cameras.front.position.copy(initialCameraInfo.front.position);
-      cameras.front.lookAt(initialCameraInfo.front.target);
-      cameras.front.updateProjectionMatrix();
-
-      cameras.top.position.copy(initialCameraInfo.top.position);
-      cameras.top.lookAt(initialCameraInfo.top.target);
-      cameras.top.updateProjectionMatrix();
-
-      cameras.side.position.copy(initialCameraInfo.side.position);
-      cameras.side.lookAt(initialCameraInfo.side.target);
-      cameras.side.updateProjectionMatrix();
-
-      cameras.free.position.copy(initialCameraInfo.free.position);
-      cameras.free.lookAt(initialCameraInfo.free.target);
-      cameras.free.updateProjectionMatrix();
-
-      // OrbitControls も初期状態に
-      controls.target.copy(initialCameraInfo.free.target);
-      controls.update();
-    }
-
-    function onWindowResize() {
-      const viewer = document.getElementById('viewer');
-      const rect = viewer.getBoundingClientRect();
-      const width = rect.width;
-      const height = rect.height;
-
-      if (!width || !height) return;
-
-      renderer.setSize(width, height, false);
-
-      const aspect = width / height;
-      const size = 5;
-
-      // オルソカメラ 3つの投影範囲を更新
-      ['front', 'top', 'side'].forEach((key) => {
-        const cam = cameras[key];
-        if (!cam) return;
-        cam.left = -size * aspect;
-        cam.right = size * aspect;
-        cam.top = size;
-        cam.bottom = -size;
-        cam.updateProjectionMatrix();
-      });
-
-      // 自由視点カメラのアスペクト更新
-      if (cameras.free) {
-        cameras.free.aspect = aspect;
-        cameras.free.updateProjectionMatrix();
       }
     }
 
-    function animate() {
-      requestAnimationFrame(animate);
-
-      // OrbitControls の慣性などを更新
-      if (controls) controls.update();
-
-      renderViews();
+    function resetGame() {
+      state.score = 0;
+      state.lives = 3;
+      state.level = 1;
+      state.running = false;
+      state.paused = false;
+      state.ball.speed = 360;
+      hideMessage();
+      updateHUD();
+      placePaddle();
+      createBricks();
+      draw();
     }
 
-    function renderViews() {
-      const viewer = document.getElementById('viewer');
-      const rect = viewer.getBoundingClientRect();
-      const width = rect.width;
-      const height = rect.height;
-
-      if (!width || !height) return;
-
-      renderer.setSize(width, height, false);
-
-      const halfW = Math.floor(width / 2);
-      const halfH = Math.floor(height / 2);
-
-      renderer.setScissorTest(true);
-      renderer.clear();
-
-      // WebGL の座標系では、ビューポートの原点は左下
-      // 4分割: 左上(front), 右上(top), 左下(side), 右下(free)
-
-      // 正面図 (左上)
-      renderViewport(0, halfH, halfW, halfH, cameras.front);
-
-      // 上面図 (右上)
-      renderViewport(halfW, halfH, halfW, halfH, cameras.top);
-
-      // 側面図 (左下)
-      renderViewport(0, 0, halfW, halfH, cameras.side);
-
-      // 自由視点 (右下)
-      renderViewport(halfW, 0, halfW, halfH, cameras.free);
+    function startGame() {
+      if (!state.running) {
+        state.running = true;
+        state.paused = false;
+        hideMessage();
+        lastTime = 0;
+      }
     }
 
-    function renderViewport(x, y, width, height, camera) {
-      if (!camera) return;
-      renderer.setViewport(x, y, width, height);
-      renderer.setScissor(x, y, width, height);
-      renderer.render(scene, camera);
+    function togglePause() {
+      if (!state.running) return;
+      state.paused = !state.paused;
+      pauseBtn.textContent = state.paused ? '再開' : '一時停止';
+      if (!state.paused) hideMessage();
     }
 
-    // --- メモ: 複数オブジェクト対応について ---
-    // 現在は currentMesh 1つだけを扱う簡易仕様です。
-    // 今後拡張する場合は、配列で Mesh を管理して
-    // createPrimitive() で新しい Mesh を追加する "追加ボタン" を実装し、
-    // renderViews() 内はそのまま共通シーンを描画すれば複数オブジェクトも同時表示できます。
+    function updateHUD() {
+      scoreEl.textContent = state.score;
+      livesEl.textContent = state.lives;
+      levelEl.textContent = state.level;
+    }
+
+    function showMessage(text) {
+      messageEl.textContent = text;
+      messageEl.classList.add('visible');
+    }
+
+    function hideMessage() {
+      messageEl.classList.remove('visible');
+    }
+
+    function movePaddle(delta) {
+      const dir = keyDir;
+      const move = dir * state.paddle.speed * delta;
+      state.paddle.x = clamp(state.paddle.x + move, 0, canvas.width - state.paddle.width);
+    }
+
+    function clamp(v, min, max) { return Math.min(Math.max(v, min), max); }
+
+    function update(delta) {
+      movePaddle(delta);
+      state.ball.x += state.ball.vx * delta;
+      state.ball.y += state.ball.vy * delta;
+
+      // 壁との衝突
+      if (state.ball.x - state.ball.radius < 0) {
+        state.ball.x = state.ball.radius;
+        state.ball.vx *= -1;
+      } else if (state.ball.x + state.ball.radius > canvas.width) {
+        state.ball.x = canvas.width - state.ball.radius;
+        state.ball.vx *= -1;
+      }
+
+      if (state.ball.y - state.ball.radius < 0) {
+        state.ball.y = state.ball.radius;
+        state.ball.vy *= -1;
+      }
+
+      // パドルとの衝突
+      if (state.ball.y + state.ball.radius >= state.paddle.y &&
+          state.ball.y <= state.paddle.y + state.paddle.height &&
+          state.ball.x >= state.paddle.x &&
+          state.ball.x <= state.paddle.x + state.paddle.width &&
+          state.ball.vy > 0) {
+        const hitPos = (state.ball.x - state.paddle.x) / state.paddle.width - 0.5;
+        const angle = hitPos * (Math.PI / 2.2);
+        const speed = Math.hypot(state.ball.vx, state.ball.vy) * 1.02;
+        state.ball.vx = Math.sin(angle) * speed;
+        state.ball.vy = -Math.abs(Math.cos(angle) * speed);
+      }
+
+      // ブロックとの衝突
+      let bricksLeft = 0;
+      for (const brick of state.bricks) {
+        if (!brick.active) continue;
+        bricksLeft++;
+        if (circleRectCollide(state.ball, brick)) {
+          brick.active = false;
+          state.score += 10;
+          state.ball.vy *= -1;
+          break;
+        }
+      }
+
+      // 次のレベルへ
+      if (state.running && bricksLeft === 0) {
+        state.level += 1;
+        state.ball.speed += 30;
+        createBricks();
+        resetBallPosition();
+        showMessage(`LEVEL ${state.level} !`);
+        setTimeout(hideMessage, 800);
+      }
+
+      // 落下
+      if (state.ball.y - state.ball.radius > canvas.height) {
+        state.lives -= 1;
+        if (state.lives <= 0) {
+          state.running = false;
+          showMessage('GAME OVER');
+        } else {
+          resetBallPosition();
+          showMessage('MISS!');
+          setTimeout(hideMessage, 600);
+        }
+      }
+
+      updateHUD();
+    }
+
+    function circleRectCollide(ball, rect) {
+      const closestX = clamp(ball.x, rect.x, rect.x + rect.width);
+      const closestY = clamp(ball.y, rect.y, rect.y + rect.height);
+      const dx = ball.x - closestX;
+      const dy = ball.y - closestY;
+      return dx * dx + dy * dy < ball.radius * ball.radius;
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // ブロック
+      for (const brick of state.bricks) {
+        if (!brick.active) continue;
+        const gradient = ctx.createLinearGradient(brick.x, brick.y, brick.x, brick.y + brick.height);
+        gradient.addColorStop(0, 'rgba(79, 209, 197, 0.9)');
+        gradient.addColorStop(1, 'rgba(70, 130, 180, 0.9)');
+        ctx.fillStyle = gradient;
+        ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(brick.x, brick.y, brick.width, brick.height, 6);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // パドル
+      ctx.fillStyle = 'rgba(246, 173, 85, 0.95)';
+      ctx.beginPath();
+      ctx.roundRect(state.paddle.x, state.paddle.y, state.paddle.width, state.paddle.height, 8);
+      ctx.fill();
+
+      // ボール
+      ctx.fillStyle = '#f8fafc';
+      ctx.shadowColor = 'rgba(255,255,255,0.6)';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.arc(state.ball.x, state.ball.y, state.ball.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+
+    function loop(timestamp) {
+      if (!lastTime) lastTime = timestamp;
+      const delta = Math.min((timestamp - lastTime) / 1000, 0.04);
+      lastTime = timestamp;
+      if (state.running && !state.paused) {
+        update(delta);
+      }
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    // 入力
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft') keyDir = -1;
+      if (e.key === 'ArrowRight') keyDir = 1;
+      if (e.key === ' ' || e.key === 'Spacebar') startGame();
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if ((e.key === 'ArrowLeft' && keyDir === -1) || (e.key === 'ArrowRight' && keyDir === 1)) {
+        keyDir = 0;
+      }
+    });
+
+    canvas.addEventListener('mousemove', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const relativeX = e.clientX - rect.left;
+      state.paddle.x = clamp(relativeX - state.paddle.width / 2, 0, canvas.width - state.paddle.width);
+    });
+
+    startBtn.addEventListener('click', startGame);
+    pauseBtn.addEventListener('click', togglePause);
+    resetBtn.addEventListener('click', resetGame);
+
+    window.addEventListener('resize', resizeCanvas);
+
+    // 初期セットアップ
+    resizeCanvas();
+    createBricks();
+    updateHUD();
+    showMessage('スタートボタンで開始');
+    requestAnimationFrame(loop);
   </script>
 </body>
 </html>
